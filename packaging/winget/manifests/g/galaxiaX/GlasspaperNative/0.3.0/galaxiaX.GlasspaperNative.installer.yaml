@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.10.0.schema.json
+PackageIdentifier: galaxiaX.GlasspaperNative
+PackageVersion: 0.3.0
+InstallerType: inno
+Scope: user
+UpgradeBehavior: install
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/galaxiaX/glasspaper-native/releases/download/v0.3.0/GlasspaperNative-Setup-0.3.0.exe
+    InstallerSha256: 364baf7397c365c4c8d0d5058b8b8fe5956a6a33e12fb1090dcfe22f8aebb9b4
+    ProductCode: "{8C5E4F2A-6B7D-4E1A-9C3D-2F5A7B9D1E40}_is1"
+    InstallerSwitches:
+      Custom: /CURRENTUSER
+      Silent: /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-
+      Log: /LOG="<LOGPATH>"
+ManifestType: installer
+ManifestVersion: 1.10.0
