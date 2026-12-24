@@ -2,6 +2,16 @@
 
 A lightweight native Windows app for per-monitor static wallpapers and a customizable desktop clock. Everything is drawn with Rust, Win32, Direct2D, and DirectWrite in a single small executable: no Tauri, no WebView2, and no browser engine.
 
+## Download
+
+Prebuilt Windows x64 binaries are available on the [Releases page](https://github.com/galaxiaX/glasspaper-native/releases/latest).
+
+1. Download `glasspaper-native-v0.2.5-windows-x64.zip` and extract it.
+2. Run `glasspaper-native.exe` to open the settings window.
+3. To start quietly in the tray, use the startup switch in the app or run `glasspaper-native.exe --autostart`.
+
+The release is unsigned, so Windows SmartScreen may show a warning. You can build from source with the steps below if you prefer.
+
 ## Features
 
 - **Per-monitor wallpapers** for each connected display:
