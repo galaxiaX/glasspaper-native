@@ -105,6 +105,7 @@ Version 0.3.0 adds a relaxed 600 ms foreground check per visible clock for fulls
 - Mixed-DPI monitor hot-plug is handled in code and covered by layout-signature tests, but has not been physically tested across two different-DPI screens.
 - AVIF images are not supported yet (WebP is).
 - Binaries are unsigned.
+- `cargo audit` (2026-12-24) reports no known vulnerabilities. Informational "unmaintained" advisories remain for the direct `chrono` dependency and for Linux-only `zbus`/`zvariant` crates pulled in by the file dialog dependency; they are not used on Windows beyond `chrono`, which is a candidate for a future migration.
 
 ## Contributing
 
