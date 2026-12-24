@@ -1,0 +1,15 @@
+# Build output
+/target/
+
+# Local logs and editor files
+*.log
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+
+# OS-generated files
+.DS_Store
+Thumbs.db
+desktop.ini
