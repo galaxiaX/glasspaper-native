@@ -193,12 +193,32 @@ impl Backdrop {
     }
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub const FIT_MODES: [&str; 4] = ["fill", "fit", "center", "stretch"];
+
+pub fn normalize_fit(value: &str) -> String {
+    let lower = value.trim().to_ascii_lowercase();
+    if FIT_MODES.contains(&lower.as_str()) { lower } else { "fill".to_string() }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct DisplaySettings {
     pub wallpaper: Option<String>,
     pub backdrop: Option<Backdrop>,
     pub clock_enabled: bool,
+    /// How an image wallpaper is fitted to this monitor: fill, fit, center or stretch.
+    pub fit: String,
+}
+
+impl Default for DisplaySettings {
+    fn default() -> Self {
+        Self {
+            wallpaper: None,
+            backdrop: None,
+            clock_enabled: false,
+            fit: "fill".to_string(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -223,6 +243,11 @@ pub struct Settings {
     /// Optional preview-only positions for the monitor arrangement stage, in virtual pixels.
     pub layout: BTreeMap<String, [f32; 2]>,
     pub launch_at_startup: bool,
+    /// Hide desktop clocks while a fullscreen app (game, video, presentation) covers that display.
+    pub hide_clock_fullscreen: bool,
+    /// Wallpaper Windows showed for each monitor before Glasspaper first changed it.
+    /// Kept outside saved profiles so "Restore original" always means this PC's own wallpaper.
+    pub original_wallpapers: BTreeMap<String, String>,
 }
 
 impl Default for Settings {
@@ -235,8 +260,67 @@ impl Default for Settings {
             active_profile: None,
             layout: BTreeMap::new(),
             launch_at_startup: false,
+            hide_clock_fullscreen: true,
+            original_wallpapers: BTreeMap::new(),
         }
     }
+}
+
+fn normalize_display(display: &mut DisplaySettings) {
+    display.fit = normalize_fit(&display.fit);
+    if let Some(backdrop) = display.backdrop.as_mut() {
+        backdrop.normalize();
+    }
+    if let Some(wallpaper) = display.wallpaper.as_mut() {
+        let trimmed = wallpaper.trim().to_string();
+        if trimmed.is_empty() {
+            display.wallpaper = None;
+        } else {
+            *wallpaper = trimmed;
+        }
+    }
+}
+
+/// Normalize a settings tree loaded from disk or imported from a backup file.
+pub fn normalize_settings(settings: &mut Settings) {
+    settings.version = SETTINGS_VERSION;
+    settings.clock.normalize();
+    for display in settings.displays.values_mut() {
+        normalize_display(display);
+    }
+    let mut seen = std::collections::HashSet::new();
+    settings.profiles.retain_mut(|profile| {
+        profile.id = profile.id.trim().to_string();
+        if profile.id.is_empty() || !seen.insert(profile.id.clone()) {
+            return false;
+        }
+        let name = profile.name.trim();
+        profile.name = if name.is_empty() { "Untitled setup".to_string() } else { name.chars().take(60).collect() };
+        profile.clock.normalize();
+        for display in profile.displays.values_mut() {
+            normalize_display(display);
+        }
+        true
+    });
+    if let Some(active) = settings.active_profile.as_deref() {
+        if !settings.profiles.iter().any(|p| p.id == active) {
+            settings.active_profile = None;
+        }
+    }
+}
+
+pub fn settings_from_json(raw: &str) -> Result<Settings, String> {
+    let value: serde_json::Value = serde_json::from_str(raw).map_err(|e| format!("That file is not a Glasspaper setup: {e}"))?;
+    if !value.is_object() {
+        return Err("That file is not a Glasspaper setup: expected a JSON object.".to_string());
+    }
+    let mut settings: Settings = serde_json::from_value(value).map_err(|e| format!("That file is not a Glasspaper setup: {e}"))?;
+    normalize_settings(&mut settings);
+    Ok(settings)
+}
+
+pub fn settings_to_json(settings: &Settings) -> Result<String, String> {
+    serde_json::to_string_pretty(settings).map_err(|e| format!("Could not serialize settings: {e}"))
 }
 
 pub fn data_dir() -> PathBuf {
@@ -261,24 +345,8 @@ pub fn load() -> Settings {
     let Ok(raw) = fs::read_to_string(&path) else {
         return Settings::default();
     };
-    match serde_json::from_str::<Settings>(&raw) {
-        Ok(mut s) => {
-            s.clock.normalize();
-            for display in s.displays.values_mut() {
-                if let Some(backdrop) = display.backdrop.as_mut() {
-                    backdrop.normalize();
-                }
-            }
-            for profile in s.profiles.iter_mut() {
-                profile.clock.normalize();
-                for display in profile.displays.values_mut() {
-                    if let Some(backdrop) = display.backdrop.as_mut() {
-                        backdrop.normalize();
-                    }
-                }
-            }
-            s
-        }
+    match settings_from_json(&raw) {
+        Ok(s) => s,
         Err(err) => {
             eprintln!("Glasspaper: could not parse settings.json ({err}); using defaults");
             let _ = append_ui_log(&format!("settings parse error: {err}"));
@@ -291,8 +359,7 @@ pub fn save(settings: &Settings) -> Result<(), String> {
     let dir = data_dir();
     fs::create_dir_all(&dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
     let path = settings_path();
-    let json = serde_json::to_string_pretty(settings)
-        .map_err(|e| format!("Could not serialize settings: {e}"))?;
+    let json = settings_to_json(settings)?;
     let tmp = dir.join("settings.json.tmp");
     fs::write(&tmp, json.as_bytes()).map_err(|e| format!("Could not write settings: {e}"))?;
     fs::rename(&tmp, &path).map_err(|e| format!("Could not replace settings file: {e}"))?;
@@ -408,5 +475,67 @@ mod tests {
         b.normalize();
         assert_eq!(b.colors, vec!["#0F2027".to_string()]);
         assert_eq!(b.angle, 135.0);
+    }
+
+    #[test]
+    fn older_settings_default_to_hiding_the_clock_in_fullscreen() {
+        let parsed = settings_from_json(r#"{"clock":{"template":"card"}}"#).unwrap();
+        assert!(parsed.hide_clock_fullscreen);
+        assert!(parsed.original_wallpapers.is_empty());
+    }
+
+    #[test]
+    fn normalize_settings_drops_empty_and_duplicate_profiles() {
+        let raw = r#"{
+            "activeProfile": "missing",
+            "profiles": [
+                {"id": "a", "name": "  Home  ", "clock": {"template": "CLASSIC"}},
+                {"id": "a", "name": "Duplicate"},
+                {"id": "  ", "name": "No id"}
+            ],
+            "displays": {"m1": {"wallpaper": "   "}},
+            "clock": {"fontSize": 9999}
+        }"#;
+        let s = settings_from_json(raw).unwrap();
+        assert_eq!(s.profiles.len(), 1);
+        assert_eq!(s.profiles[0].name, "Home");
+        assert_eq!(s.profiles[0].clock.template_id(), "classic");
+        assert_eq!(s.active_profile, None);
+        assert_eq!(s.displays["m1"].wallpaper, None);
+        assert_eq!(s.clock.font_size, 720.0);
+    }
+
+    #[test]
+    fn setup_export_roundtrips_profiles_and_original_wallpapers() {
+        let mut original = Settings::default();
+        original.hide_clock_fullscreen = false;
+        original.profiles.push(Profile {
+            id: "p1".into(),
+            name: "Work".into(),
+            displays: BTreeMap::new(),
+            clock: ClockSettings::default(),
+        });
+        original.original_wallpapers.insert("monitor-a".into(), r"C:\Pictures\wall.jpg".into());
+        let raw = settings_to_json(&original).unwrap();
+        let back = settings_from_json(&raw).unwrap();
+        assert!(!back.hide_clock_fullscreen);
+        assert_eq!(back.profiles.len(), 1);
+        assert_eq!(back.original_wallpapers["monitor-a"], r"C:\Pictures\wall.jpg");
+    }
+
+    #[test]
+    fn malformed_setup_import_is_rejected() {
+        assert!(settings_from_json("{not json").is_err());
+        assert!(settings_from_json("[]").is_err());
+    }
+
+    #[test]
+    fn display_fit_defaults_to_fill_and_rejects_unknown_modes() {
+        let parsed: DisplaySettings = serde_json::from_str(r#"{"clockEnabled":true}"#).unwrap();
+        assert_eq!(parsed.fit, "fill");
+        assert!(parsed.clock_enabled);
+        assert_eq!(normalize_fit(" FIT "), "fit");
+        assert_eq!(normalize_fit("Stretch"), "stretch");
+        assert_eq!(normalize_fit("tile"), "fill");
     }
 }

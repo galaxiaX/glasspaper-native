@@ -1,0 +1,46 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Test and build
+        run: |
+          cargo test --locked
+          cargo build --release --locked
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+      - name: Package portable ZIP and installer
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart('v')
+          $name = "glasspaper-native-v$version-windows-x64"
+          $stage = "dist/stage/$name"
+          New-Item -ItemType Directory -Path "$stage/licenses" -Force | Out-Null
+          Copy-Item target/release/glasspaper-native.exe $stage
+          Copy-Item README.md, LICENSE, THIRD_PARTY_NOTICES.md $stage
+          Copy-Item assets/Inter-LICENSE.txt "$stage/licenses/Inter-LICENSE.txt"
+          Compress-Archive -Path "$stage/*" -DestinationPath "dist/$name.zip" -Force
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$version" installer/glasspaper.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+          $files = @("dist/$name.zip", "dist/GlasspaperNative-Setup-$version.exe")
+          $lines = foreach ($f in $files) { "$((Get-FileHash $f -Algorithm SHA256).Hash.ToLower())  $(Split-Path $f -Leaf)" }
+          Set-Content dist/SHA256SUMS.txt -Value $lines -Encoding ascii
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/*.zip
+            dist/GlasspaperNative-Setup-*.exe
+            dist/SHA256SUMS.txt

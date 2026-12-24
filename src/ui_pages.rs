@@ -391,7 +391,7 @@ fn draw_displays_page(g: &mut Gfx, s: &mut UiState, w_log: f32, h_log: f32, oy: 
 
         // Background panel height depends on the active tab.
         let body_h = match tab {
-            BgTab::Image => 58.0,
+            BgTab::Image => 58.0 + 36.0,
             BgTab::Solid => 34.0,
             BgTab::Gradient => 58.0 + 14.0 + 58.0,
         };
@@ -436,16 +436,30 @@ fn draw_displays_page(g: &mut Gfx, s: &mut UiState, w_log: f32, h_log: f32, oy: 
                 g.text(note_x, body_top + 9.0, &name, 12.5, 550, TEXT, UI_FONT);
                 let desc = "Drop an image from Explorer straight onto a display tile above, or choose a file here.";
                 g.text(note_x, body_top + 9.0 + 14.5 + 9.6, desc, 11.5, 450, MUTED, UI_FONT);
-                g.text(note_x, body_top + 9.0 + 14.5 + 17.25 + 9.6, "JPG, PNG, BMP, GIF or TIFF.", 11.5, 450, MUTED, UI_FONT);
+                g.text(note_x, body_top + 9.0 + 14.5 + 17.25 + 9.6, "JPG, PNG, WebP, BMP, GIF or TIFF.", 11.5, 450, MUTED, UI_FONT);
                 // Buttons row (right aligned, vertically centred with the note).
+                let has_original = s.app.settings.original_wallpapers.contains_key(&m.id);
                 let clear_w = g.text_width("Clear", 11.5, 550, UI_FONT) + 20.0;
                 let choose_w = 20.0 + 14.0 + 7.0 + g.text_width("Choose image", 11.5, 650, UI_FONT);
+                let restore_w = g.text_width("Restore original", 11.5, 550, UI_FONT) + 20.0;
                 let row_right = bg_panel.right() - 18.0;
                 let row_cy = body_top + 29.0;
                 let clear_r = Rect::new(row_right - clear_w, row_cy - 14.5, clear_w, 29.0);
-                let choose_r = Rect::new(clear_r.x - 7.0 - choose_w, row_cy - 14.5, choose_w, 29.0);
+                let restore_x = clear_r.x - 7.0 - restore_w;
+                let choose_r = Rect::new(if has_original { restore_x - 7.0 } else { clear_r.x - 7.0 } - choose_w, row_cy - 14.5, choose_w, 29.0);
                 s.button(g, choose_r, "Choose image", BtnStyle::Primary, true, Act::ChooseWallpaper(m.id.clone()));
+                if has_original {
+                    s.button(g, Rect::new(restore_x, row_cy - 14.5, restore_w, 29.0), "Restore original", BtnStyle::Normal, true, Act::RestoreOriginal(m.id.clone()));
+                }
                 s.button(g, clear_r, "Clear", BtnStyle::Normal, bg.is_some() || wp.is_some(), Act::ClearWallpaper(m.id.clone()));
+                // Per-monitor scaling mode for image wallpapers.
+                let fit_y = body_top + 58.0 + 8.0;
+                g.text(bx, fit_y + 13.0, "Image fit", 11.5, 550, MUTED, UI_FONT);
+                let fit = crate::settings::normalize_fit(&d.fit);
+                let fit_idx = crate::settings::FIT_MODES.iter().position(|f| *f == fit).unwrap_or(0);
+                s.segmented(g, bx + 68.0, fit_y, &["Fill", "Fit", "Center", "Stretch"], fit_idx, 11.0, |i| {
+                    Act::SetFit(m.id.clone(), crate::settings::FIT_MODES[i].to_string())
+                });
             }
             BgTab::Solid => {
                 let active_color = if let Some(b) = &bg { if b.kind == "solid" { b.colors.first().cloned().unwrap_or_default().to_uppercase() } else { String::new() } } else { String::new() };

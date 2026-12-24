@@ -55,6 +55,8 @@ pub enum Act {
     BgTab(BgTab),
     ChooseWallpaper(String),
     ClearWallpaper(String),
+    RestoreOriginal(String),
+    SetFit(String, String),
     BgSolid(String),
     BgSolidCustom,
     BgGradPreset(usize),
@@ -78,6 +80,9 @@ pub enum Act {
     ProfileRename(String),
     SaveProfile,
     ToggleStartup,
+    ToggleHideFullscreen,
+    ExportSetup,
+    ImportSetup,
     ImportWe,
     OpenFolder,
     ModalConfirm,
@@ -678,6 +683,41 @@ impl Ui {
         }
     }
 
+    /// React to a real display hot-plug, unplug, resolution or DPI change.
+    /// Applies the stored per-monitor wallpapers and rebuilds clock overlays for the new layout.
+    pub fn on_display_change(&mut self, hwnd: HWND) {
+        let fresh = crate::monitors::list_monitors();
+        if crate::monitors::layout_signature(&fresh) == crate::monitors::layout_signature(&self.state.app.monitors) {
+            return;
+        }
+        self.state.app.monitors = fresh;
+        let problems = self.state.app.apply_wallpapers();
+        self.state.app.sync_overlays();
+        if !self.state.app.monitors.iter().any(|m| m.id == self.state.selected_monitor) {
+            self.state.selected_monitor = self
+                .state
+                .app
+                .monitors
+                .iter()
+                .find(|m| m.is_primary)
+                .or_else(|| self.state.app.monitors.first())
+                .map(|m| m.id.clone())
+                .unwrap_or_default();
+        }
+        if !self.state.app.monitors.iter().any(|m| m.id == self.state.preview_monitor) {
+            self.state.preview_monitor = self.state.selected_monitor.clone();
+        }
+        self.state.images.clear();
+        self.state.bg_bmp = None;
+        self.state.stage_bmp = None;
+        if problems.is_empty() {
+            self.state.toast("Display layout updated.");
+        } else {
+            self.state.toast(format!("Display layout updated with {} warning(s).", problems.len()));
+        }
+        Self::invalidate(hwnd);
+    }
+
     pub fn refresh_dpi(&mut self, hwnd: HWND) {
         self.dpi_scale = crate::ui_scale_for_window(hwnd);
         self.state.bg_bmp = None;
@@ -1240,7 +1280,7 @@ impl Ui {
             Act::ChooseWallpaper(id) => {
                 if let Some(p) = rfd::FileDialog::new()
                     .set_title("Choose a wallpaper image")
-                    .add_filter("Images", &["jpg", "jpeg", "jfif", "png", "bmp", "gif", "tif", "tiff"])
+                    .add_filter("Images", &["jpg", "jpeg", "jfif", "png", "webp", "bmp", "gif", "tif", "tiff"])
                     .pick_file()
                 {
                     match self.state.app.set_wallpaper(&id, &p.to_string_lossy()) {
@@ -1257,6 +1297,14 @@ impl Ui {
                     self.state.toast(e);
                 }
             }
+            Act::RestoreOriginal(id) => match self.state.app.restore_original_wallpaper(&id) {
+                Ok(msg) => self.state.toast(msg),
+                Err(e) => self.state.toast(e),
+            },
+            Act::SetFit(id, fit) => match self.state.app.set_fit(&id, &fit) {
+                Ok(()) => self.state.toast("Image fit updated."),
+                Err(e) => self.state.toast(e),
+            },
             Act::BgSolid(hex) => {
                 let id = self.state.selected_monitor.clone();
                 if let Err(e) = self.state.app.set_backdrop(&id, Backdrop { kind: "solid".into(), colors: vec![hex], angle: 0.0 }) {
@@ -1420,6 +1468,56 @@ impl Ui {
                 match self.state.app.set_launch_at_startup(!on) {
                     Ok(()) => self.state.toast(if !on { "Launch at startup enabled." } else { "Launch at startup disabled." }),
                     Err(e) => self.state.toast(e),
+                }
+            }
+            Act::ToggleHideFullscreen => {
+                let next = !self.state.app.settings.hide_clock_fullscreen;
+                self.state.app.settings.hide_clock_fullscreen = next;
+                match self.state.app.save() {
+                    Ok(()) => {
+                        self.state.app.sync_overlays();
+                        self.state.toast(if next {
+                            "Clock will hide in fullscreen apps."
+                        } else {
+                            "Clock will stay visible in fullscreen apps."
+                        });
+                    }
+                    Err(e) => self.state.toast(e),
+                }
+            }
+            Act::ExportSetup => {
+                if let Some(path) = rfd::FileDialog::new()
+                    .set_title("Export Glasspaper setup")
+                    .set_file_name("glasspaper-setup.json")
+                    .add_filter("Glasspaper setup", &["json"])
+                    .save_file()
+                {
+                    let path = if path.extension().is_none() { path.with_extension("json") } else { path };
+                    match self.state.app.export_setup(&path) {
+                        Ok(()) => self.state.toast("Setup exported."),
+                        Err(e) => self.state.toast(e),
+                    }
+                }
+            }
+            Act::ImportSetup => {
+                if let Some(path) = rfd::FileDialog::new()
+                    .set_title("Import Glasspaper setup")
+                    .add_filter("Glasspaper setup", &["json"])
+                    .pick_file()
+                {
+                    match self.state.app.import_setup(&path) {
+                        Ok(msg) => {
+                            if !self.state.app.monitors.iter().any(|m| m.id == self.state.selected_monitor) {
+                                self.state.selected_monitor = self.state.app.monitors.first().map(|m| m.id.clone()).unwrap_or_default();
+                            }
+                            if !self.state.app.monitors.iter().any(|m| m.id == self.state.preview_monitor) {
+                                self.state.preview_monitor = self.state.selected_monitor.clone();
+                            }
+                            self.state.images.clear();
+                            self.state.toast(msg);
+                        }
+                        Err(e) => self.state.toast(e),
+                    }
                 }
             }
             Act::ImportWe => match self.state.app.import_wallpaper_engine() {

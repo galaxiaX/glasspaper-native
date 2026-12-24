@@ -88,6 +88,7 @@ pub fn import_from_wallpaper_engine(monitors: &[MonitorInfo]) -> Option<ImportOu
                         wallpaper: Some(path),
                         backdrop: None,
                         clock_enabled: false,
+                        fit: "fill".to_string(),
                     },
                 );
                 wallpapers += 1;
@@ -101,6 +102,7 @@ pub fn import_from_wallpaper_engine(monitors: &[MonitorInfo]) -> Option<ImportOu
                     wallpaper: None,
                     backdrop: None,
                     clock_enabled: true,
+                    fit: "fill".to_string(),
                 },
             );
             clocks += 1;
@@ -131,6 +133,7 @@ pub fn seed_from_current_wallpapers(monitors: &[MonitorInfo]) -> BTreeMap<String
                         wallpaper: Some(path),
                         backdrop: None,
                         clock_enabled: false,
+                        fit: "fill".to_string(),
                     },
                 );
             }

@@ -47,6 +47,7 @@ pub struct OverlaySpec {
     pub height: i32,
     pub dpi: u32,
     pub clock: ClockSettings,
+    pub hide_on_fullscreen: bool,
 }
 
 /// Stop signal that wakes the overlay thread's message-aware wait immediately.
@@ -1520,6 +1521,34 @@ unsafe fn pump_messages() {
     }
 }
 
+/// True when a normal application window covers this monitor edge to edge.
+/// The desktop shell and Glasspaper's own settings window never count.
+fn foreground_covers_monitor(left: i32, top: i32, width: i32, height: i32) -> bool {
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.0.is_null() || !IsWindowVisible(fg).as_bool() || IsIconic(fg).as_bool() {
+            return false;
+        }
+        let mut class_buf = [0u16; 64];
+        let len = GetClassNameW(fg, &mut class_buf);
+        let class = String::from_utf16_lossy(&class_buf[..len.max(0) as usize]);
+        if matches!(
+            class.as_str(),
+            "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "GlasspaperNativeWindow"
+        ) {
+            return false;
+        }
+        let mut rc = RECT::default();
+        if GetWindowRect(fg, &mut rc).is_err() {
+            return false;
+        }
+        rc.left <= left + 2
+            && rc.top <= top + 2
+            && rc.right >= left + width - 2
+            && rc.bottom >= top + height - 2
+    }
+}
+
 fn next_tick_ms(now: &chrono::DateTime<Local>, show_seconds: bool) -> u64 {
     let nanos = now.nanosecond() as u64;
     let wait_ns = if show_seconds {
@@ -1548,10 +1577,21 @@ fn run_overlay(spec: OverlaySpec, stop: Arc<OverlayStop>) {
     // A 1 ms multimedia timer resolution keeps the 60 Hz digit crossfade on
     // schedule; it is only requested while a transition is actually moving.
     let mut high_res_timer = false;
+    let mut hidden_for_fullscreen = false;
 
     loop {
         if stop.flag.load(Ordering::SeqCst) {
             break;
+        }
+        let covered = spec.hide_on_fullscreen
+            && foreground_covers_monitor(spec.left, spec.top, spec.width, spec.height);
+        if covered != hidden_for_fullscreen {
+            if let Some(h) = hwnd {
+                unsafe {
+                    let _ = ShowWindow(h, if covered { SW_HIDE } else { SW_SHOWNOACTIVATE });
+                }
+            }
+            hidden_for_fullscreen = covered;
         }
 
         let window_gone = match hwnd {
@@ -1566,7 +1606,11 @@ fn run_overlay(spec: OverlaySpec, stop: Arc<OverlayStop>) {
                     create_overlay_window(hinstance, &spec, r.layout.width, r.layout.height)
                 } {
                     Ok(h) => {
-                        if let Err(err) = unsafe { r.present(h, &spec.clock, Local::now()) } {
+                        if hidden_for_fullscreen {
+                            unsafe {
+                                let _ = ShowWindow(h, SW_HIDE);
+                            }
+                        } else if let Err(err) = unsafe { r.present(h, &spec.clock, Local::now()) } {
                             eprintln!("Glasspaper: first clock paint failed: {err}");
                         }
                         hwnd = Some(h);
@@ -1576,13 +1620,19 @@ fn run_overlay(spec: OverlaySpec, stop: Arc<OverlayStop>) {
                 },
                 Err(err) => eprintln!("Glasspaper: clock renderer failed: {err}"),
             }
-        } else if let (Some(h), Some(r)) = (hwnd, renderer.as_mut()) {
-            if let Err(err) = unsafe { r.present(h, &spec.clock, Local::now()) } {
-                eprintln!("Glasspaper: clock repaint failed: {err}");
+        } else if !hidden_for_fullscreen {
+            if let (Some(h), Some(r)) = (hwnd, renderer.as_mut()) {
+                if let Err(err) = unsafe { r.present(h, &spec.clock, Local::now()) } {
+                    eprintln!("Glasspaper: clock repaint failed: {err}");
+                }
             }
         }
 
-        let next_frame_wait = renderer.as_ref().and_then(|r| r.next_frame_wait_ms());
+        let next_frame_wait = if hidden_for_fullscreen {
+            None
+        } else {
+            renderer.as_ref().and_then(|r| r.next_frame_wait_ms())
+        };
         let animating = next_frame_wait.is_some();
         if animating != high_res_timer {
             unsafe {
@@ -1597,6 +1647,10 @@ fn run_overlay(spec: OverlaySpec, stop: Arc<OverlayStop>) {
         let mut wait_ms = next_tick_ms(&Local::now(), spec.clock.show_seconds);
         if let Some(frame_wait) = next_frame_wait {
             wait_ms = wait_ms.min(frame_wait);
+        }
+        if spec.hide_on_fullscreen {
+            // Poll the foreground window at a relaxed pace while the clock is visible.
+            wait_ms = wait_ms.min(if hidden_for_fullscreen { 350 } else { 600 });
         }
         // Sleep until the next aligned tick, the stop signal, or any window
         // message. Pumping messages while waiting is important: a WorkerW child

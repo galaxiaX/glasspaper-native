@@ -211,3 +211,49 @@ pub fn list_monitors() -> Vec<MonitorInfo> {
     }
     out
 }
+
+/// Stable description of the current monitor layout, used to ignore unrelated
+/// WM_DEVICECHANGE bursts while still reacting to real display hot-plug events.
+pub fn layout_signature(monitors: &[MonitorInfo]) -> String {
+    let mut parts: Vec<String> = monitors
+        .iter()
+        .map(|m| format!("{}:{}:{}:{}:{}:{}:{}", m.id, m.left, m.top, m.width, m.height, m.dpi, m.is_primary))
+        .collect();
+    parts.sort();
+    parts.join("|")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn monitor(id: &str, left: i32, width: i32) -> MonitorInfo {
+        MonitorInfo {
+            id: id.into(),
+            label: id.into(),
+            device_name: id.into(),
+            left,
+            top: 0,
+            width,
+            height: 1080,
+            is_primary: left == 0,
+            dpi: 96,
+        }
+    }
+
+    #[test]
+    fn layout_signature_changes_only_when_geometry_changes() {
+        let base = vec![monitor("a", 0, 1920), monitor("b", 1920, 2560)];
+        let mut reordered = base.clone();
+        reordered.reverse();
+        assert_eq!(layout_signature(&base), layout_signature(&reordered));
+
+        let mut moved = base.clone();
+        moved[1].left = 2560;
+        assert_ne!(layout_signature(&base), layout_signature(&moved));
+
+        let mut resized = base.clone();
+        resized[0].width = 1280;
+        assert_ne!(layout_signature(&base), layout_signature(&resized));
+    }
+}

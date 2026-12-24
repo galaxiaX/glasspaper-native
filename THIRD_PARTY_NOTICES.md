@@ -18,7 +18,7 @@ Direct dependencies used under their permissive license options:
 - `chrono`: MIT OR Apache-2.0
 - `rfd`: MIT
 - `winreg`: MIT
-- `image`: MIT OR Apache-2.0
+- `image`: MIT OR Apache-2.0 (with the `image-webp` decoder crate for WebP images)
 - `windows-numerics`: MIT OR Apache-2.0
 - `windows`: MIT OR Apache-2.0
 

@@ -839,7 +839,19 @@ fn draw_general_page(g: &mut Gfx, s: &mut UiState, w_log: f32, h_log: f32, oy: f
     s.switch(g, sw1, s.app.launch_enabled, Act::ToggleStartup);
     y = c1.bottom() + 15.0;
 
-    // 2. Import from Wallpaper Engine.
+    // 2. Hide clocks while a fullscreen app covers a display.
+    let c_full = Rect::new(x, y, w, 96.0);
+    s.panel(g, c_full, 18.0);
+    s.hit_clip = Rect::new(c_full.x, c_full.y, c_full.w, c_full.h);
+    setting_icon(g, Rect::new(c_full.x + 19.0, c_full.y + 30.0, 36.0, 36.0), Icon::Clock);
+    g.text(tx, c_full.y + 16.0 + 11.0, "Hide the clock in fullscreen apps", 13.5, 600, TEXT, UI_FONT);
+    g.text(tx, c_full.y + 16.0 + 22.0 + 6.0 + 8.6, "When a game, video or presentation covers a display, its desktop clock steps out of", 11.5, 450, MUTED, UI_FONT);
+    g.text(tx, c_full.y + 16.0 + 22.0 + 6.0 + 17.25 + 8.6, "the way until you leave fullscreen.", 11.5, 450, MUTED, UI_FONT);
+    let sw_full = Rect::new(c_full.right() - 19.0 - 38.0, c_full.y + 48.0 - 11.0, 38.0, 22.0);
+    s.switch(g, sw_full, s.app.settings.hide_clock_fullscreen, Act::ToggleHideFullscreen);
+    y = c_full.bottom() + 15.0;
+
+    // 3. Import from Wallpaper Engine.
     let c2 = Rect::new(x, y, w, 96.0);
     s.panel(g, c2, 18.0);
     s.hit_clip = Rect::new(c2.x, c2.y, c2.w, c2.h);
@@ -867,7 +879,22 @@ fn draw_general_page(g: &mut Gfx, s: &mut UiState, w_log: f32, h_log: f32, oy: f
     g.text_in(path_r.inset(11.0, 0.0), &s.app.settings_path, 11.5, 500, TEXT2, 0, UI_FONT);
     y = c3.bottom() + 15.0;
 
-    // 4. About Glasspaper.
+    // 4. Backup and restore.
+    let c_backup = Rect::new(x, y, w, 96.0);
+    s.panel(g, c_backup, 18.0);
+    s.hit_clip = Rect::new(c_backup.x, c_backup.y, c_backup.w, c_backup.h);
+    setting_icon(g, Rect::new(c_backup.x + 19.0, c_backup.y + 30.0, 36.0, 36.0), Icon::Import);
+    g.text(tx, c_backup.y + 16.0 + 11.0, "Backup and restore", 13.5, 600, TEXT, UI_FONT);
+    g.text(tx, c_backup.y + 16.0 + 22.0 + 6.0 + 8.6, "Export your wallpapers, clock style and profiles as one JSON file, then import it on", 11.5, 450, MUTED, UI_FONT);
+    g.text(tx, c_backup.y + 16.0 + 22.0 + 6.0 + 17.25 + 8.6, "this or another PC. Original wallpapers and the startup entry stay machine-local.", 11.5, 450, MUTED, UI_FONT);
+    let imp_setup_w = g.text_width("Import backup", 11.5, 550, UI_FONT) + 20.0;
+    let exp_setup_w = g.text_width("Export backup", 11.5, 550, UI_FONT) + 20.0;
+    let imp_setup_r = Rect::new(c_backup.right() - 19.0 - imp_setup_w, c_backup.y + 48.0 - 14.5, imp_setup_w, 29.0);
+    s.button(g, imp_setup_r, "Import backup", BtnStyle::Normal, true, Act::ImportSetup);
+    s.button(g, Rect::new(imp_setup_r.x - 7.0 - exp_setup_w, c_backup.y + 48.0 - 14.5, exp_setup_w, 29.0), "Export backup", BtnStyle::Normal, true, Act::ExportSetup);
+    y = c_backup.bottom() + 15.0;
+
+    // 5. About Glasspaper.
     let c4 = Rect::new(x, y, w, 256.0);
     s.panel(g, c4, 18.0);
     s.hit_clip = Rect::new(c4.x, c4.y, c4.w, c4.h);

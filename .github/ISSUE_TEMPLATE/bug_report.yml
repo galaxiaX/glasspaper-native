@@ -1,0 +1,43 @@
+name: Bug report
+description: Report something that does not work in Glasspaper Native
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Shown in General > About, or the release tag you downloaded.
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Click ...
+        3. See ...
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Windows version and display setup
+      placeholder: Windows 11 24H2, 3440x1440 at 100% + 2560x1440 at 100%
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Extra details or logs
+      description: Attach relevant lines from %APPDATA%\GlasspaperNative\ui.log if available.
+  - type: markdown
+    attributes:
+      value: Please do not include personal pictures, secrets or private paths you do not want public.

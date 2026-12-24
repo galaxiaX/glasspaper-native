@@ -351,6 +351,12 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             DragFinish(hdrop);
             LRESULT(0)
         }
+        WM_DISPLAYCHANGE | WM_DEVICECHANGE => {
+            // Re-enumerate displays on real layout changes; unrelated device
+            // broadcasts are ignored by the signature check inside the UI.
+            with_ui(|u| u.on_display_change(hwnd));
+            LRESULT(0)
+        }
         WM_CLOSE => {
             hide_to_tray(hwnd);
             LRESULT(0)

@@ -101,6 +101,7 @@ impl App {
                 height: m.height,
                 dpi: m.dpi,
                 clock: self.settings.clock.clone(),
+                hide_on_fullscreen: self.settings.hide_clock_fullscreen,
             })
             .collect();
         self.overlays.apply(specs);
@@ -110,9 +111,9 @@ impl App {
         let mut problems = Vec::new();
         for m in &self.monitors {
             let Some(display) = self.settings.displays.get(&m.id) else { continue };
-            let path = if let Some(backdrop) = display.backdrop.as_ref() {
+            let (path, fit) = if let Some(backdrop) = display.backdrop.as_ref() {
                 match ensure_bmp(backdrop, m.width.max(1) as u32, m.height.max(1) as u32) {
-                    Ok(path) => path,
+                    Ok(path) => (path, "fill"),
                     Err(err) => {
                         problems.push(format!("{}: {err}", m.label));
                         continue;
@@ -123,16 +124,37 @@ impl App {
                     problems.push(format!("{}: image file is missing ({path})", m.label));
                     continue;
                 }
-                path.clone()
+                (path.clone(), display.fit.as_str())
             } else {
                 continue;
             };
-            if let Err(err) = wallpaper::set_wallpaper(&m.id, &path) {
+            if let Err(err) = wallpaper::set_wallpaper(&m.id, &path, fit, m.width.max(1) as u32, m.height.max(1) as u32) {
                 problems.push(format!("{}: {err}", m.label));
             }
         }
         prune_unused(&self.settings, &self.monitors);
         problems
+    }
+
+    fn monitor_size(&self, monitor_id: &str) -> (u32, u32) {
+        self.monitors
+            .iter()
+            .find(|m| m.id == monitor_id)
+            .map(|m| (m.width.max(1) as u32, m.height.max(1) as u32))
+            .unwrap_or((1920, 1080))
+    }
+
+    /// Remember the wallpaper Windows currently shows before Glasspaper replaces it.
+    fn remember_original_wallpaper(&mut self, monitor_id: &str) {
+        if self.settings.original_wallpapers.contains_key(monitor_id) {
+            return;
+        }
+        if let Ok(Some(current)) = wallpaper::get_wallpaper(monitor_id) {
+            let trimmed = current.trim();
+            if !trimmed.is_empty() {
+                self.settings.original_wallpapers.insert(monitor_id.to_string(), trimmed.to_string());
+            }
+        }
     }
 
     pub fn apply_all(&mut self) -> Vec<String> {
@@ -147,13 +169,53 @@ impl App {
 
     pub fn set_wallpaper(&mut self, monitor_id: &str, path: &str) -> Result<(), String> {
         let normalized = wallpaper::validate_image_path(path)?;
-        wallpaper::set_wallpaper(monitor_id, &normalized)?;
+        let fit = self.settings.displays.get(monitor_id).map(|d| d.fit.clone()).unwrap_or_else(|| "fill".to_string());
+        let (w, h) = self.monitor_size(monitor_id);
+        self.remember_original_wallpaper(monitor_id);
+        wallpaper::set_wallpaper(monitor_id, &normalized, &fit, w, h)?;
         let entry = self.settings.displays.entry(monitor_id.to_string()).or_default();
         entry.wallpaper = Some(normalized);
         entry.backdrop = None;
         self.save()?;
         prune_unused(&self.settings, &self.monitors);
         Ok(())
+    }
+
+    pub fn set_fit(&mut self, monitor_id: &str, fit: &str) -> Result<(), String> {
+        let fit = settings::normalize_fit(fit);
+        let Some(monitor) = self.monitors.iter().find(|m| m.id == monitor_id).cloned() else {
+            return Err("That display is not connected right now.".to_string());
+        };
+        let current = self.settings.displays.get(monitor_id).cloned().unwrap_or_default();
+        if let Some(path) = current.wallpaper.as_ref() {
+            if !Path::new(path).is_file() {
+                return Err(format!("The image file is missing: {path}"));
+            }
+            wallpaper::set_wallpaper(monitor_id, path, &fit, monitor.width.max(1) as u32, monitor.height.max(1) as u32)?;
+        }
+        self.settings.displays.entry(monitor_id.to_string()).or_default().fit = fit;
+        self.save()
+    }
+
+    /// Put back the wallpaper this PC showed before Glasspaper first changed a display.
+    pub fn restore_original_wallpaper(&mut self, monitor_id: &str) -> Result<String, String> {
+        let original = self
+            .settings
+            .original_wallpapers
+            .get(monitor_id)
+            .cloned()
+            .ok_or_else(|| "No original wallpaper was recorded for this display yet.".to_string())?;
+        if !Path::new(&original).is_file() {
+            return Err(format!("The original wallpaper file is no longer available: {original}"));
+        }
+        let (w, h) = self.monitor_size(monitor_id);
+        wallpaper::set_wallpaper(monitor_id, &original, "fill", w, h)?;
+        let entry = self.settings.displays.entry(monitor_id.to_string()).or_default();
+        entry.wallpaper = None;
+        entry.backdrop = None;
+        self.save()?;
+        prune_unused(&self.settings, &self.monitors);
+        Ok("Original wallpaper restored.".into())
     }
 
     pub fn clear_wallpaper(&mut self, monitor_id: &str) -> Result<(), String> {
@@ -174,7 +236,8 @@ impl App {
             .cloned()
             .ok_or_else(|| "That display is not connected right now.".to_string())?;
         let bitmap = ensure_bmp(&backdrop, monitor.width.max(1) as u32, monitor.height.max(1) as u32)?;
-        wallpaper::set_wallpaper(monitor_id, &bitmap)?;
+        self.remember_original_wallpaper(monitor_id);
+        wallpaper::set_wallpaper(monitor_id, &bitmap, "fill", monitor.width.max(1) as u32, monitor.height.max(1) as u32)?;
         let entry = self.settings.displays.entry(monitor_id.to_string()).or_default();
         entry.wallpaper = None;
         entry.backdrop = Some(backdrop);
@@ -303,6 +366,31 @@ impl App {
             message.push_str(&format!(" Warnings: {}", problems.join(" ")));
         }
         Ok(message)
+    }
+
+    pub fn export_setup(&self, path: &Path) -> Result<(), String> {
+        let json = settings::settings_to_json(&self.settings)?;
+        std::fs::write(path, json.as_bytes()).map_err(|e| format!("Could not write that backup file: {e}"))
+    }
+
+    pub fn import_setup(&mut self, path: &Path) -> Result<String, String> {
+        let meta = std::fs::metadata(path).map_err(|e| format!("Could not open that backup file: {e}"))?;
+        if meta.len() > 8 * 1024 * 1024 {
+            return Err("That backup file is too large to be a Glasspaper setup.".to_string());
+        }
+        let raw = std::fs::read_to_string(path).map_err(|e| format!("Could not read that backup file: {e}"))?;
+        let mut imported = settings::settings_from_json(&raw)?;
+        // Machine-local things stay local: original wallpapers and the actual startup entry.
+        imported.original_wallpapers = self.settings.original_wallpapers.clone();
+        imported.launch_at_startup = self.launch_enabled;
+        self.settings = imported;
+        self.save()?;
+        let problems = self.apply_all();
+        if problems.is_empty() {
+            Ok("Setup imported.".into())
+        } else {
+            Ok(format!("Setup imported with {} warning(s): {}", problems.len(), problems.join(" ")))
+        }
     }
 
     pub fn open_data_folder(&self) -> Result<(), String> {

@@ -26,6 +26,16 @@ cargo build --release --locked
 .\target\release\glasspaper-native.exe
 ```
 
+## Release builds
+
+Install [Inno Setup 6](https://jrsoftware.org/isinfo.php), then run:
+
+```powershell
+.\scripts\build-release.ps1
+```
+
+It runs tests, builds the release executable, packages the portable ZIP and installer, and writes `dist\SHA256SUMS.txt`. When bumping the version, update `Cargo.toml` and the version numbers in `resources/app.rc` and `resources/app.manifest` together. Pushing a `v*` tag runs `.github/workflows/release.yml` to build and publish the same assets.
+
 ## Pull requests
 
 - Keep changes focused and consistent with the existing native Win32 and Direct2D style.
