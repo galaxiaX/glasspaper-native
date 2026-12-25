@@ -4,6 +4,36 @@ All notable changes to Glasspaper Native are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-12-25
+
+### Added
+- Full keyboard navigation: Tab / Shift+Tab cycles all visible controls with a
+  high-contrast focus ring; Enter/Space activates the focused control; Esc cancels
+  dialogs; mouse clicks also move focus. Modal dialogs lock page hits while open.
+- Built-in MSAA (`IAccessible`) accessibility layer for buttons, check boxes, radio
+  choices, tabs and sliders, exposed to Windows UI Automation, Narrator and NVDA.
+  Focus events are announced with `NotifyWinEvent`.
+- Thai/English interface with automatic Windows-language detection and a manual
+  Auto / English / ไทย choice in General. Thai labels use Leelawadee UI with fallback.
+- Live drag-over feedback using an OLE `IDropTarget`; the target display tile is
+  highlighted and named while a file is dragged over the window.
+- Additional unit tests for keyboard focus order, slider focus keys, Thai translation
+  and dynamic message formatting (31 tests total).
+
+### Changed
+- Wrapped text, modal bodies and summaries are translated before line wrapping.
+- Accessible control names follow the selected Thai/English interface.
+- Version resource, manifest, installer and release script updated to 0.4.0; portable
+  ZIP now includes docs screenshots.
+
+### Known gaps
+- Font-list scrolling remains mouse/wheel driven; live Narrator/NVDA speech has not
+  been manually verified. Sliders are Tab-focusable and adjustable with arrow keys.
+- AVIF images are still not supported (WebP is).
+- The tray menu uses the native Windows popup menu; Windows 11 receives the dark
+  app-mode hint, older builds may still draw the standard light menu.
+- Binaries are still unsigned.
+
 ## [0.3.0] - 2026-12-24
 
 ### Added

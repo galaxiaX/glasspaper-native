@@ -1,6 +1,6 @@
 ; Glasspaper Native per-user installer (Inno Setup 6.x)
 #ifndef AppVersion
-  #define AppVersion "0.3.0"
+  #define AppVersion "0.4.0"
 #endif
 
 [Setup]
@@ -52,6 +52,8 @@ Source: "..\CHANGELOG.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\assets\Inter-LICENSE.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
+Source: "..\docs\glasspaper-th.png"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "..\docs\glasspaper-en.png"; DestDir: "{app}\docs"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\Glasspaper Native.lnk"; Filename: "{app}\glasspaper-native.exe"; WorkingDir: "{app}"; Comment: "Glasspaper Native settings and desktop clock"

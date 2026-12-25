@@ -6,11 +6,11 @@ use crate::settings::{Backdrop, ClockSettings, DisplaySettings};
 use chrono::{Datelike, Local, Timelike};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 use windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U;
-use windows::Win32::Graphics::Gdi::InvalidateRect;
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
+use windows::Win32::Graphics::Gdi::{InvalidateRect, ScreenToClient};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub const SIDEBAR_W: f32 = 222.0;
@@ -81,6 +81,7 @@ pub enum Act {
     SaveProfile,
     ToggleStartup,
     ToggleHideFullscreen,
+    SetUiLanguage(String),
     ExportSetup,
     ImportSetup,
     ImportWe,
@@ -104,6 +105,73 @@ pub struct Hit {
     pub rect: Rect,
     pub act: Act,
     pub drag: Option<DragKind>,
+}
+
+/// Stable keyboard/accessibility identity for a hit: the action plus which
+/// occurrence of that action in the current view it is (some buttons repeat).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FocusKey {
+    pub act: Act,
+    pub occurrence: usize,
+}
+
+pub(crate) fn focusable_keys(hits: &[Hit]) -> Vec<FocusKey> {
+    let mut counts: Vec<(Act, usize)> = Vec::new();
+    let mut out = Vec::new();
+    for h in hits {
+        // Count every hit of an action, including skipped no-op regions, so
+        // occurrences match `key_for_hit_index` and `hit_index_for_key`.
+        let occurrence = match counts.iter().position(|(a, _)| *a == h.act) {
+            Some(i) => {
+                counts[i].1 += 1;
+                counts[i].1
+            }
+            None => {
+                counts.push((h.act.clone(), 0));
+                0
+            }
+        };
+        let slider = matches!(h.drag, Some(DragKind::BgAngle | DragKind::FontSize | DragKind::Opacity));
+        if (matches!(h.act, Act::Noop) && !slider) || h.rect.w < 2.0 || h.rect.h < 2.0 {
+            continue;
+        }
+        out.push(FocusKey { act: h.act.clone(), occurrence });
+    }
+    out
+}
+
+pub(crate) fn hit_index_for_key(hits: &[Hit], key: &FocusKey) -> Option<usize> {
+    let mut occurrence = 0usize;
+    for (i, h) in hits.iter().enumerate() {
+        if h.act == key.act {
+            if occurrence == key.occurrence {
+                return Some(i);
+            }
+            occurrence += 1;
+        }
+    }
+    None
+}
+
+pub(crate) fn key_for_hit_index(hits: &[Hit], index: usize) -> Option<FocusKey> {
+    let hit = hits.get(index)?;
+    let slider = matches!(hit.drag, Some(DragKind::BgAngle | DragKind::FontSize | DragKind::Opacity));
+    if (matches!(hit.act, Act::Noop) && !slider) || hit.rect.w < 2.0 || hit.rect.h < 2.0 {
+        return None;
+    }
+    let occurrence = hits[..index].iter().filter(|h| h.act == hit.act).count();
+    Some(FocusKey { act: hit.act.clone(), occurrence })
+}
+
+fn modal_tag(m: &Option<Modal>) -> u8 {
+    match m {
+        None => 0,
+        Some(Modal::SaveProfile { .. }) => 1,
+        Some(Modal::RenameProfile { .. }) => 2,
+        Some(Modal::DeleteProfile { .. }) => 3,
+        Some(Modal::FontPicker { .. }) => 4,
+        Some(Modal::Message { .. }) => 5,
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -144,6 +212,7 @@ pub struct Ui {
     pub gfx: Option<Gfx>,
     pub dpi_scale: f32,
     pub state: UiState,
+    pub hwnd: HWND,
 }
 
 pub struct UiState {
@@ -181,6 +250,12 @@ pub struct UiState {
     pub controls_scroll: f32,
     pub controls_content_h: f32,
     pub last_clock_key: (u32, u32),
+    /// Currently focused interactive control for Tab/Shift+Tab, Enter/Space
+    /// activation, the visible focus ring and the MSAA accessibility tree.
+    pub focus: Option<FocusKey>,
+    /// Logical client position of an image file being dragged over the window
+    /// (from the OLE IDropTarget), used to highlight the target display.
+    pub drag_hover: Option<(f32, f32)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -454,7 +529,12 @@ impl UiState {
 
     pub fn wrap_lines(&mut self, g: &mut Gfx, text: &str, size: f32, weight: u32, max_w: f32) -> Vec<String> {
         let mut out = Vec::new();
-        for para in text.split('\n') {
+        let localized = if self.app.ui_is_thai() {
+            crate::i18n::translate(text).into_owned()
+        } else {
+            text.to_string()
+        };
+        for para in localized.split('\n') {
             let mut line = String::new();
             for word in para.split_whitespace() {
                 let candidate = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
@@ -519,6 +599,8 @@ impl UiState {
             controls_scroll: 0.0,
             controls_content_h: 0.0,
             last_clock_key: (u32::MAX, u32::MAX),
+            focus: None,
+            drag_hover: None,
         }
     }
 
@@ -614,6 +696,7 @@ impl Ui {
             gfx: None,
             dpi_scale: 1.0,
             state: UiState::new(app),
+            hwnd: HWND(std::ptr::null_mut()),
         }
     }
 
@@ -650,10 +733,14 @@ impl Ui {
         self.state.images.clear();
         self.state.drag = None;
         self.state.modal = None;
+        self.state.focus = None;
+        self.state.drag_hover = None;
     }
 
     pub fn on_show(&mut self) {
         self.state.app.monitors = crate::monitors::list_monitors();
+        self.state.focus = None;
+        self.state.drag_hover = None;
         if !self.state.app.monitors.iter().any(|m| m.id == self.state.selected_monitor) {
             self.state.selected_monitor = self.state.app.monitors.iter().find(|m| m.is_primary).or_else(|| self.state.app.monitors.first()).map(|m| m.id.clone()).unwrap_or_default();
         }
@@ -778,7 +865,9 @@ impl Ui {
             }
         }
         let dpi = self.dpi_scale;
+        let thai = self.state.app.ui_is_thai();
         let g = self.gfx.as_mut().unwrap();
+        g.set_thai(thai);
         let w_log = g.w_px as f32 / dpi;
         let h_log = g.h_px as f32 / dpi;
         let s = &mut self.state;
@@ -846,11 +935,50 @@ impl Ui {
         s.hit_clip = Rect::new(0.0, 0.0, SIDEBAR_W, h_log);
         draw_sidebar(g, s, w_log, h_log);
 
-        // Modal overlay sits above everything else.
+        // Live drop target highlight while an image is dragged from Explorer.
+        if s.modal.is_none() {
+            if let Some((mx, my)) = s.drag_hover {
+                let tile_target = if page == Page::Displays {
+                    s.monitor_rects.iter().find(|(_, r)| r.contains(mx, my)).cloned()
+                } else {
+                    None
+                };
+                let target_id = tile_target.as_ref().map(|(id, _)| id.clone()).unwrap_or_else(|| s.selected_monitor.clone());
+                let target_label = s.app.monitors.iter().find(|m| m.id == target_id).map(|m| m.label.clone()).unwrap_or_else(|| "display".into());
+                if let Some((_, rect)) = tile_target.as_ref() {
+                    g.fill_round(rect.inset(-4.0, -4.0), 15.0, Col::new(0.55, 0.80, 1.0, 0.16));
+                    g.stroke_round(rect.inset(-3.0, -3.0), 14.0, Col::new(0.55, 0.80, 1.0, 0.95), 2.6);
+                    g.stroke_round(rect.inset(-6.0, -6.0), 16.0, Col::white(0.25), 1.0);
+                }
+                let hint = format!("Drop image to set wallpaper for {target_label}");
+                let tw = g.text_width(&hint, 12.5, 600, UI_FONT) + 36.0;
+                let hr = Rect::new((w_log - tw) * 0.5, h_log - 92.0, tw, 38.0);
+                g.fill_round(hr, 19.0, Col::new(0.07, 0.13, 0.26, 0.96));
+                g.stroke_round(hr.inset(0.5, 0.5), 18.5, Col::new(0.55, 0.80, 1.0, 0.7), 1.2);
+                g.text_c(hr.x + hr.w * 0.5, hr.y + 19.0, &hint, 12.5, 600, Col::white(0.98), UI_FONT);
+            }
+        }
+
+        // Modal overlay sits above everything else. Clear underlying page and
+        // sidebar hits so clicks, Tab focus and the screen-reader tree use only
+        // the dialog's own controls while a modal is open.
         if s.modal.is_some() {
             g.fill_rect(Rect::new(0.0, 0.0, w_log, h_log), Col::black(0.55));
+            s.hits.clear();
             s.hit_clip = Rect::new(0.0, 0.0, w_log, h_log);
             draw_modal(g, s, w_log, h_log);
+        }
+
+        // Keyboard focus ring: a bright inner line and a soft outer halo so it
+        // stays visible on both light presets and the dark settings surfaces.
+        if let Some(key) = s.focus.as_ref() {
+            if let Some(idx) = hit_index_for_key(&s.hits, key) {
+                let rect = s.hits[idx].rect;
+                let rr = rect.inset(-2.0, -2.0);
+                let radius = (rr.h * 0.5).min(12.0).max(4.0);
+                g.stroke_round(rr, radius, Col::new(0.55, 0.78, 1.0, 0.55), 4.0);
+                g.stroke_round(rr, radius, Col::white(0.98), 1.8);
+            }
         }
 
         // Toast.
@@ -953,8 +1081,10 @@ impl Ui {
                 return;
             }
         }
-        let hit = self.state.hits.iter().rev().find(|h| h.rect.contains(x, y)).cloned();
-        if let Some(h) = hit {
+        let hit = self.state.hits.iter().enumerate().rev().find(|(_, h)| h.rect.contains(x, y)).map(|(i, h)| (i, h.clone()));
+        if let Some((hit_index, h)) = hit {
+            self.state.focus = key_for_hit_index(&self.state.hits, hit_index);
+            crate::access::notify_focus_state(hwnd, &self.state);
             self.state.pressed = Some(h.act.clone());
             if let Some(kind) = h.drag {
                 let clock = self.state.app.settings.clock.clone();
@@ -1128,19 +1258,49 @@ impl Ui {
                     let _ = ReleaseCapture();
                 }
             }
+            if self.state.modal.is_some() {
+                self.state.focus = None;
+            }
             self.state.modal = None;
             self.state.drag = None;
             Self::invalidate(hwnd);
-        } else if vk == 0x0D {
-            if let Some(modal) = self.state.modal.clone() {
-                match modal {
-                    Modal::SaveProfile { .. } | Modal::RenameProfile { .. } | Modal::DeleteProfile { .. } => {
-                        self.act(hwnd, Act::ModalConfirm);
+            return;
+        }
+        if vk == 0x09 {
+            let shift = unsafe { GetKeyState(0x10) } < 0;
+            self.focus_next(hwnd, shift);
+            return;
+        }
+        if self.state.modal.is_none()
+            && matches!(vk, 0x25 | 0x26 | 0x27 | 0x28)
+            && self.adjust_focused_slider(hwnd, vk)
+        {
+            return;
+        }
+        if vk == 0x0D || vk == 0x20 {
+            // With a keyboard-focused button, Enter/Space activates that button.
+            // Without focus, Enter keeps its original role of confirming text dialogs
+            // and Space still reaches WM_CHAR so names can contain spaces.
+            if self.state.focus.is_some() {
+                self.activate_focus(hwnd);
+                return;
+            }
+            if vk == 0x0D {
+                if let Some(modal) = self.state.modal.clone() {
+                    match modal {
+                        Modal::SaveProfile { .. } | Modal::RenameProfile { .. } | Modal::DeleteProfile { .. } => {
+                            self.act(hwnd, Act::ModalConfirm);
+                        }
+                        Modal::Message { .. } => {
+                            self.act(hwnd, Act::ModalCancel);
+                        }
+                        _ => {}
                     }
-                    _ => {}
                 }
             }
-        } else if vk == 0x26 || vk == 0x28 {
+            return;
+        }
+        if vk == 0x26 || vk == 0x28 {
             if let Some(Modal::FontPicker { scroll, .. }) = self.state.modal.as_mut() {
                 *scroll = (*scroll + if vk == 0x28 { 54.0 } else { -54.0 }).max(0.0);
             }
@@ -1148,7 +1308,185 @@ impl Ui {
         }
     }
 
+    /// Left/Down and Right/Up adjust the focused drag slider by a small step.
+    fn adjust_focused_slider(&mut self, hwnd: HWND, vk: u32) -> bool {
+        let Some(key) = self.state.focus.clone() else { return false };
+        let Some(idx) = hit_index_for_key(&self.state.hits, &key) else { return false };
+        let Some(hit) = self.state.hits.get(idx) else { return false };
+        if !matches!(hit.act, Act::Noop) {
+            return false;
+        }
+        let Some(kind) = hit.drag else { return false };
+        if !matches!(kind, DragKind::BgAngle | DragKind::FontSize | DragKind::Opacity) {
+            return false;
+        }
+        let up = matches!(vk, 0x27 | 0x26);
+        let down = matches!(vk, 0x25 | 0x28);
+        if !up && !down {
+            return false;
+        }
+        let dir = if up { 1.0 } else { -1.0 };
+        match kind {
+            DragKind::BgAngle => {
+                let monitor = self.state.selected_monitor.clone();
+                let mut bg = self.state.app.display(&monitor).backdrop.unwrap_or_else(|| Backdrop {
+                    kind: "gradient".into(),
+                    colors: vec![DEFAULT_GRADIENT.1.into(), DEFAULT_GRADIENT.2.into()],
+                    angle: DEFAULT_GRADIENT.3,
+                });
+                if bg.kind != "gradient" {
+                    bg.kind = "gradient".into();
+                    bg.colors = vec![DEFAULT_GRADIENT.1.into(), DEFAULT_GRADIENT.2.into()];
+                }
+                let next = ((bg.angle + dir * 5.0).rem_euclid(360.0) * 10.0).round() / 10.0;
+                bg.angle = if next >= 360.0 { 0.0 } else { next };
+                if let Err(e) = self.state.app.set_backdrop(&monitor, bg) {
+                    self.state.toast(e);
+                }
+            }
+            DragKind::FontSize => {
+                let mut clock = self.state.app.settings.clock.clone();
+                clock.font_size = (clock.font_size + dir * 5.0).clamp(40.0, 720.0).round();
+                if let Err(e) = self.state.app.update_clock(clock) {
+                    self.state.toast(e);
+                }
+            }
+            DragKind::Opacity => {
+                let mut clock = self.state.app.settings.clock.clone();
+                let next = ((clock.opacity + dir * 0.05) * 100.0).round() / 100.0;
+                clock.opacity = next.clamp(0.10, 1.0);
+                if let Err(e) = self.state.app.update_clock(clock) {
+                    self.state.toast(e);
+                }
+            }
+            _ => {}
+        }
+        Self::invalidate(hwnd);
+        true
+    }
+
+    /// Move keyboard focus to the next (or previous) visible interactive control.
+    pub fn focus_next(&mut self, hwnd: HWND, backwards: bool) {
+        let keys = focusable_keys(&self.state.hits);
+        if keys.is_empty() {
+            self.state.focus = None;
+            return;
+        }
+        let current = self.state.focus.as_ref().and_then(|k| keys.iter().position(|x| x == k));
+        let next = match current {
+            Some(i) if backwards => (i + keys.len() - 1) % keys.len(),
+            Some(i) => (i + 1) % keys.len(),
+            None if backwards => keys.len() - 1,
+            None => 0,
+        };
+        self.state.focus = Some(keys[next].clone());
+        self.state.pressed = None;
+        crate::access::notify_focus_state(hwnd, &self.state);
+        Self::invalidate(hwnd);
+    }
+
+    fn activate_focus(&mut self, hwnd: HWND) {
+        let Some(key) = self.state.focus.clone() else { return };
+        let Some(idx) = hit_index_for_key(&self.state.hits, &key) else {
+            self.state.focus = None;
+            return;
+        };
+        let act = self.state.hits[idx].act.clone();
+        if matches!(act, Act::Noop) {
+            return;
+        }
+        self.act(hwnd, act.clone());
+        // If the action opened or closed a dialog or changed pages, `act`
+        // cleared focus. Otherwise keep the control focused for repeat use.
+        let _ = act;
+        Self::invalidate(hwnd);
+    }
+
+    /// Raw hit indices exposed to MSAA: every actionable control plus the
+    /// drag sliders, skipping drawing-only no-op regions.
+    pub(crate) fn accessible_hit_indices(&self) -> Vec<usize> {
+        self.state
+            .hits
+            .iter()
+            .enumerate()
+            .filter(|(_, h)| {
+                !matches!(h.act, Act::Noop)
+                    || matches!(h.drag, Some(DragKind::BgAngle | DragKind::FontSize | DragKind::Opacity))
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    pub(crate) fn accessible_focus_raw(&self) -> Option<usize> {
+        self.state
+            .focus
+            .as_ref()
+            .and_then(|k| hit_index_for_key(&self.state.hits, k))
+    }
+
+    pub(crate) fn accessible_focus_raw_index(&self, raw: usize) -> Option<usize> {
+        self.accessible_hit_indices().iter().position(|i| *i == raw)
+    }
+
+    pub(crate) fn accessible_set_focus_raw(&mut self, raw: usize) -> bool {
+        let Some(key) = key_for_hit_index(&self.state.hits, raw) else { return false };
+        self.state.focus = Some(key);
+        self.state.pressed = None;
+        let hwnd = self.hwnd;
+        crate::access::notify_focus_state(hwnd, &self.state);
+        if !hwnd.0.is_null() {
+            unsafe {
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
+        }
+        true
+    }
+
+    pub(crate) fn accessible_activate_raw(&mut self, raw: usize) {
+        let Some(hit) = self.state.hits.get(raw) else { return };
+        let act = hit.act.clone();
+        if matches!(act, Act::Noop) {
+            return;
+        }
+        self.state.focus = key_for_hit_index(&self.state.hits, raw);
+        let hwnd = self.hwnd;
+        self.act(hwnd, act);
+        if !hwnd.0.is_null() {
+            unsafe {
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
+        }
+    }
+
+    /// OLE drag-enter/drag-over gives screen coordinates. Convert to client
+    /// logical coordinates and repaint the target highlight.
+    pub fn on_drag_hover_screen(&mut self, hwnd: HWND, sx: i32, sy: i32) {
+        let mut pt = POINT { x: sx, y: sy };
+        unsafe {
+            let _ = ScreenToClient(hwnd, &mut pt);
+        }
+        let (x, y) = self.logical(pt.x as f32, pt.y as f32);
+        self.state.drag_hover = Some((x, y));
+        Self::invalidate(hwnd);
+    }
+
+    pub fn on_drag_leave(&mut self, hwnd: HWND) {
+        if self.state.drag_hover.take().is_some() {
+            Self::invalidate(hwnd);
+        }
+    }
+
+    pub fn on_drop_file_screen(&mut self, hwnd: HWND, sx: i32, sy: i32, path: &str) {
+        let mut pt = POINT { x: sx, y: sy };
+        unsafe {
+            let _ = ScreenToClient(hwnd, &mut pt);
+        }
+        self.state.drag_hover = None;
+        self.on_drop_file(hwnd, pt.x as f32, pt.y as f32, path);
+    }
+
     pub fn on_drop_file(&mut self, hwnd: HWND, x_px: f32, y_px: f32, path: &str) {
+        self.state.drag_hover = None;
         let (x, y) = self.logical(x_px, y_px);
         let mut target = None;
         if self.state.page == Page::Displays {
@@ -1250,6 +1588,9 @@ impl Ui {
     }
 
     pub fn act(&mut self, hwnd: HWND, act: Act) {
+        let before_page = self.state.page;
+        let before_modal = modal_tag(&self.state.modal);
+        let hide_after = matches!(act, Act::WinClose | Act::WinMin);
         match act {
             Act::Noop => {}
             Act::WinClose => hide_to_tray(hwnd),
@@ -1470,6 +1811,11 @@ impl Ui {
                     Err(e) => self.state.toast(e),
                 }
             }
+            Act::SetUiLanguage(value) => {
+                if let Err(e) = self.state.app.set_ui_language(&value) {
+                    self.state.toast(e);
+                }
+            }
             Act::ToggleHideFullscreen => {
                 let next = !self.state.app.settings.hide_clock_fullscreen;
                 self.state.app.settings.hide_clock_fullscreen = next;
@@ -1533,6 +1879,15 @@ impl Ui {
             Act::ModalCancel => {
                 self.state.modal = None;
             }
+        }
+        // Page switches, dialogs opening/closing and window hide change which
+        // controls exist. Drop the old index so focus cannot jump to an unrelated
+        // button with the same action on the next view.
+        if self.state.page != before_page
+            || modal_tag(&self.state.modal) != before_modal
+            || hide_after
+        {
+            self.state.focus = None;
         }
     }
 
@@ -1743,3 +2098,56 @@ fn make_stage_bg(g: &Gfx, w: i32, h: i32) -> ID2D1Bitmap {
 }
 
 include!("ui_pages.rs");
+
+#[cfg(test)]
+mod focus_tests {
+    use super::*;
+
+    fn hit(x: f32, act: Act, drag: Option<DragKind>) -> Hit {
+        Hit { rect: Rect::new(x, 0.0, 40.0, 20.0), act, drag }
+    }
+
+    #[test]
+    fn tab_order_skips_noop_regions_and_keeps_duplicate_actions_separate() {
+        let hits = vec![
+            hit(0.0, Act::Noop, None),
+            hit(50.0, Act::SaveProfile, None),
+            hit(100.0, Act::SaveProfile, None),
+            hit(150.0, Act::ToggleStartup, None),
+            hit(200.0, Act::Noop, Some(DragKind::BgAngle)),
+        ];
+        let keys = focusable_keys(&hits);
+        assert_eq!(keys.len(), 4);
+        assert_eq!(keys[0], FocusKey { act: Act::SaveProfile, occurrence: 0 });
+        assert_eq!(keys[1], FocusKey { act: Act::SaveProfile, occurrence: 1 });
+        assert_eq!(keys[2].act, Act::ToggleStartup);
+        assert_eq!(keys[3].act, Act::Noop);
+        assert_eq!(keys[3].occurrence, 1, "drawing-only and slider Noop hits keep separate occurrences");
+        assert_eq!(hit_index_for_key(&hits, &keys[0]), Some(1));
+        assert_eq!(hit_index_for_key(&hits, &keys[1]), Some(2));
+        assert_eq!(hit_index_for_key(&hits, &keys[2]), Some(3));
+        assert_eq!(hit_index_for_key(&hits, &keys[3]), Some(4));
+    }
+
+    #[test]
+    fn sliders_become_tab_stops_while_drawing_only_hits_stay_out() {
+        let hits = vec![
+            hit(0.0, Act::Noop, None),
+            hit(100.0, Act::Noop, Some(DragKind::BgAngle)),
+        ];
+        let keys = focusable_keys(&hits);
+        assert_eq!(keys.len(), 1);
+        assert_eq!(hit_index_for_key(&hits, &keys[0]), Some(1));
+        let key = key_for_hit_index(&hits, 1).expect("slider focus key");
+        assert_eq!(key, keys[0]);
+        assert_eq!(key.act, Act::Noop);
+        assert!(key_for_hit_index(&hits, 0).is_none());
+    }
+
+    #[test]
+    fn tiny_or_hidden_hits_are_not_focusable() {
+        let mut tiny = hit(0.0, Act::SaveProfile, None);
+        tiny.rect.w = 1.0;
+        assert!(focusable_keys(&[tiny]).is_empty());
+    }
+}

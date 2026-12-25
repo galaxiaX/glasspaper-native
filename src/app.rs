@@ -393,6 +393,15 @@ impl App {
         }
     }
 
+    pub fn set_ui_language(&mut self, value: &str) -> Result<(), String> {
+        self.settings.language = settings::normalize_language_setting(value);
+        self.save()
+    }
+
+    pub fn ui_is_thai(&self) -> bool {
+        crate::i18n::language_is_thai(&self.settings.language)
+    }
+
     pub fn open_data_folder(&self) -> Result<(), String> {
         std::fs::create_dir_all(&self.data_dir).map_err(|e| e.to_string())?;
         std::process::Command::new("explorer.exe")

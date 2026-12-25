@@ -36,6 +36,9 @@ try {
         Copy-Item (Join-Path $root $doc) $stage -Force
     }
     Copy-Item (Join-Path $root 'assets\Inter-LICENSE.txt') (Join-Path $stage 'licenses') -Force
+    if (Test-Path (Join-Path $root 'docs')) {
+        Copy-Item (Join-Path $root 'docs') $stage -Recurse -Force
+    }
     $zip = Join-Path $dist "$name.zip"
     if (Test-Path $zip) { Remove-Item -LiteralPath $zip -Force }
     Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip

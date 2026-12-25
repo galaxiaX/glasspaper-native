@@ -1,0 +1,24 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.10.0.schema.json
+PackageIdentifier: galaxiaX.GlasspaperNative
+PackageVersion: 0.4.0
+PackageLocale: en-US
+Publisher: Glasspaper contributors
+PublisherUrl: https://github.com/galaxiaX/glasspaper-native
+PublisherSupportUrl: https://github.com/galaxiaX/glasspaper-native/issues
+PackageName: Glasspaper Native
+PackageUrl: https://github.com/galaxiaX/glasspaper-native
+License: MIT
+LicenseUrl: https://github.com/galaxiaX/glasspaper-native/blob/main/LICENSE
+Copyright: Copyright (c) Glasspaper contributors
+ShortDescription: Lightweight native Windows wallpapers and desktop clock
+Description: Per-monitor static wallpapers (image, solid colour, gradient, WebP and fit modes) and a customizable Direct2D desktop clock in one small native executable. Keyboard navigation, MSAA screen-reader support, Thai and English interface, live drag-over feedback, profiles, backups, display hot-plug handling and fullscreen clock auto-hide. No browser engine, no telemetry and no network requests.
+Moniker: glasspaper
+Tags:
+  - wallpaper
+  - desktop
+  - clock
+  - native
+  - win32
+ReleaseNotesUrl: https://github.com/galaxiaX/glasspaper-native/releases/tag/v0.4.0
+ManifestType: defaultLocale
+ManifestVersion: 1.10.0

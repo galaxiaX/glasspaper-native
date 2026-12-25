@@ -209,6 +209,7 @@ pub struct Gfx {
     pub w_px: i32,
     pub h_px: i32,
     pub dpi_scale: f32,
+    thai: bool,
 }
 
 impl Drop for Gfx {
@@ -304,8 +305,15 @@ impl Gfx {
                 w_px: w,
                 h_px: h,
                 dpi_scale,
+                thai: false,
             })
         }
+    }
+
+    /// Switch interface text localization; Thai strings use Leelawadee UI,
+    /// which ships with Windows 10/11 and has full Thai glyph coverage.
+    pub fn set_thai(&mut self, thai: bool) {
+        self.thai = thai;
     }
 
     pub fn resize(&mut self, w_px: i32, h_px: i32, dpi_scale: f32) {
@@ -631,9 +639,16 @@ impl Gfx {
         if text.is_empty() || color.a <= 0.0 {
             return;
         }
-        let fmt = self.format(family, size, weight, align);
+        let localized = if self.thai { crate::i18n::translate(text) } else { std::borrow::Cow::Borrowed(text) };
+        let shown: &str = localized.as_ref();
+        let use_family = if self.thai && family == UI_FONT && crate::i18n::contains_thai(shown) {
+            "Leelawadee UI"
+        } else {
+            family
+        };
+        let fmt = self.format(use_family, size, weight, align);
         let brush = self.solid(color);
-        let units: Vec<u16> = text.encode_utf16().collect();
+        let units: Vec<u16> = shown.encode_utf16().collect();
         let d2d = rect.d2d();
         unsafe {
             self.rt.DrawText(
@@ -675,8 +690,15 @@ impl Gfx {
 
     pub fn text_width(&mut self, text: &str, size: f32, weight: u32, family: &str) -> f32 {
         use windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_METRICS;
-        let fmt = self.format(family, size, weight, 0);
-        let units: Vec<u16> = text.encode_utf16().collect();
+        let localized = if self.thai { crate::i18n::translate(text) } else { std::borrow::Cow::Borrowed(text) };
+        let shown: &str = localized.as_ref();
+        let use_family = if self.thai && family == UI_FONT && crate::i18n::contains_thai(shown) {
+            "Leelawadee UI"
+        } else {
+            family
+        };
+        let fmt = self.format(use_family, size, weight, 0);
+        let units: Vec<u16> = shown.encode_utf16().collect();
         unsafe {
             if let Ok(layout) = self.dwrite.CreateTextLayout(&units, &fmt, 4000.0, 200.0) {
                 let mut m = DWRITE_TEXT_METRICS::default();
@@ -685,7 +707,7 @@ impl Gfx {
                 }
             }
         }
-        text.chars().count() as f32 * size * 0.58
+        shown.chars().count() as f32 * size * 0.58
     }
 }
 

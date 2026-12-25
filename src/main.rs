@@ -1,11 +1,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![allow(dead_code)]
 
+mod access;
 mod app;
 mod backdrop;
 mod clock;
+mod drop_target;
 mod fonts;
 mod gfx;
+mod i18n;
 mod migration;
 mod monitors;
 mod settings;
@@ -51,6 +54,32 @@ fn trim_working_set() {
     }
 }
 const CLASS_NAME: PCWSTR = w!("GlasspaperNativeWindow");
+
+/// Ask Windows 11's theme manager to draw popup menus in dark mode for this
+/// process. These uxtheme ordinals are optional; older Windows builds simply
+/// keep the standard light menu.
+fn enable_dark_popup_menus() {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn LoadLibraryW(lp_lib_file_name: *const u16) -> *mut c_void;
+        fn GetProcAddress(module: *mut c_void, proc_name: *const u8) -> *mut c_void;
+    }
+    let dll: Vec<u16> = "uxtheme.dll".encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let module = LoadLibraryW(dll.as_ptr());
+        if module.is_null() { return; }
+        let set_mode = GetProcAddress(module, 135usize as *const u8);
+        if !set_mode.is_null() {
+            let set_preferred_app_mode: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(set_mode);
+            let _ = set_preferred_app_mode(2); // ForceDark
+        }
+        let flush = GetProcAddress(module, 136usize as *const u8);
+        if !flush.is_null() {
+            let flush_menu_themes: unsafe extern "system" fn() = std::mem::transmute(flush);
+            flush_menu_themes();
+        }
+    }
+}
 
 fn diagnostic_scale() -> Option<f32> {
     std::env::var("GLASSPAPER_UI_SCALE")
@@ -134,7 +163,10 @@ fn show_settings(hwnd: HWND) {
         let _ = ShowWindow(hwnd, SW_RESTORE);
         let _ = SetForegroundWindow(hwnd);
         let _ = SetTimer(Some(hwnd), TIMER_ID, 1000, None);
-        with_ui(|ui| ui.on_show());
+        with_ui(|ui| {
+            ui.hwnd = hwnd;
+            ui.on_show();
+        });
         let _ = InvalidateRect(Some(hwnd), None, false);
     }
 }
@@ -208,7 +240,24 @@ fn with_ui<R>(f: impl FnOnce(&mut ui::Ui) -> R) -> Option<R> {
     res
 }
 
+/// Read-only access for MSAA/UI Automation callbacks. Returns None while the
+/// UI is already mutably borrowed (for example during a repaint).
+pub(crate) fn with_ui_ref<R>(f: impl FnOnce(&ui::Ui) -> R) -> Option<R> {
+    if UI_BUSY.with(|b| b.get()) {
+        return None;
+    }
+    UI_BUSY.with(|b| b.set(true));
+    let res = UI.with(|u| unsafe { (*u.get()).as_ref().map(f) });
+    UI_BUSY.with(|b| b.set(false));
+    res
+}
+
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if msg == WM_GETOBJECT {
+        if let Some(result) = access::handle_wm_getobject(wparam, lparam) {
+            return result;
+        }
+    }
     match msg {
         WM_NCCALCSIZE => LRESULT(0),
         WM_NCHITTEST => {
@@ -362,6 +411,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             LRESULT(0)
         }
         WM_DESTROY => {
+            drop_target::unregister(hwnd);
             remove_tray();
             PostQuitMessage(0);
             LRESULT(0)
@@ -382,6 +432,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
 fn main() {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        enable_dark_popup_menus();
         // Single instance: bring the existing window forward instead.
         if let Ok(_mutex) = CreateMutexW(None, true, w!("Local\\GlasspaperNativeSingleInstance")) {
             if GetLastError() == ERROR_ALREADY_EXISTS {
@@ -462,6 +513,9 @@ fn main() {
         let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, GetWindowLongPtrW(hwnd, GWL_STYLE) | WS_MINIMIZEBOX.0 as isize | WS_MAXIMIZEBOX.0 as isize);
         let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE);
         let _ = DragAcceptFiles(hwnd, true);
+        // Live drag-over highlight; WM_DROPFILES above stays as a fallback if
+        // OLE registration is unavailable on a locked-down machine.
+        let _drop_target = drop_target::register(hwnd);
 
         if let Some(hi) = hicon {
             let _ = SendMessageW(hwnd, WM_SETICON, Some(WPARAM(ICON_BIG as usize)), Some(LPARAM(hi.0 as isize)));

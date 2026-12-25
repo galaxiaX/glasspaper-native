@@ -839,6 +839,25 @@ fn draw_general_page(g: &mut Gfx, s: &mut UiState, w_log: f32, h_log: f32, oy: f
     s.switch(g, sw1, s.app.launch_enabled, Act::ToggleStartup);
     y = c1.bottom() + 15.0;
 
+    // Interface language (follows Windows by default; Thai or English can be forced).
+    let c_lang = Rect::new(x, y, w, 84.0);
+    s.panel(g, c_lang, 18.0);
+    s.hit_clip = Rect::new(c_lang.x, c_lang.y, c_lang.w, c_lang.h);
+    setting_icon(g, Rect::new(c_lang.x + 19.0, c_lang.y + 24.0, 36.0, 36.0), Icon::Sliders);
+    g.text(tx, c_lang.y + 14.0 + 10.0, "Interface language", 13.5, 600, TEXT, UI_FONT);
+    g.text(tx, c_lang.y + 14.0 + 20.0 + 6.0 + 8.0, "Follows Windows and applies to this window immediately.", 11.5, 450, MUTED, UI_FONT);
+    let lang_setting = crate::settings::normalize_language_setting(&s.app.settings.language);
+    let lang_labels = ["Auto", "English", "ไทย"];
+    let lang_codes = ["auto", "en", "th"];
+    let lang_active = lang_codes.iter().position(|c| *c == lang_setting).unwrap_or(0);
+    let lang_total = {
+        let mut tw = 8.0;
+        for l in lang_labels { tw += g.text_width(l, 12.0, 550, UI_FONT) + 24.0 + 2.0; }
+        tw - 2.0
+    };
+    s.segmented(g, c_lang.right() - 19.0 - lang_total, c_lang.y + (84.0 - 36.0) * 0.5, &lang_labels, lang_active, 12.0, |i| Act::SetUiLanguage(lang_codes[i].to_string()));
+    y = c_lang.bottom() + 15.0;
+
     // 2. Hide clocks while a fullscreen app covers a display.
     let c_full = Rect::new(x, y, w, 96.0);
     s.panel(g, c_full, 18.0);

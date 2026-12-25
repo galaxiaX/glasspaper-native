@@ -6,15 +6,17 @@ A lightweight native Windows app for per-monitor static wallpapers and a customi
 
 Prebuilt Windows x64 files are available on the [Releases page](https://github.com/galaxiaX/glasspaper-native/releases/latest).
 
+![Glasspaper Native settings window in Thai](docs/glasspaper-th.png)
+
 **Installer (recommended for most people)**
 
-1. Download `GlasspaperNative-Setup-0.3.0.exe` and run it. It installs for your user only and does not ask for administrator rights.
+1. Download `GlasspaperNative-Setup-0.4.0.exe` and run it. It installs for your user only and does not ask for administrator rights.
 2. Optional installer checkboxes add a Start Menu shortcut, desktop shortcut, or quiet startup at sign-in.
 3. Uninstall from **Settings > Apps > Installed apps** like any other Windows app. The uninstaller stops Glasspaper Native and asks whether to keep your settings, profiles and generated wallpapers. Silent uninstall keeps data by default.
 
 **Portable ZIP**
 
-1. Download `glasspaper-native-v0.3.0-windows-x64.zip` and extract it.
+1. Download `glasspaper-native-v0.4.0-windows-x64.zip` and extract it.
 2. Run `glasspaper-native.exe` to open the settings window.
 3. Run `glasspaper-native.exe --autostart` to start quietly in the tray.
 
@@ -42,6 +44,9 @@ Each release also includes `SHA256SUMS.txt`. The builds are unsigned, so Windows
 - **Profiles and backups:** save, apply, update, rename or delete looks; export your whole setup (wallpapers, clock style and profiles) to one JSON file and import it later after validation
 - **Tray app:** closing the settings window keeps the clock and wallpapers running in the tray; launching again reopens the existing instance
 - **Native settings window:** dark opaque chrome with Windows 11 rounded corners, shadow, and normal drag, resize, minimise, maximise, and close behavior
+- **Keyboard and screen reader access:** Tab / Shift+Tab walks every visible control, including sliders, with a clear focus ring; Enter or Space activates the focused button, arrow keys adjust sliders and Esc cancels. A built-in MSAA (`IAccessible`) layer exposes names, roles, states, values and screen locations to Windows UI Automation, Narrator and NVDA
+- **Thai and English interface:** follows Windows by default, or force Auto / English / ไทย in General > Interface language; Thai labels use Leelawadee UI with automatic fallback
+- **Live drop target:** dragging a file from Explorer highlights the display tile under the pointer and names the target before you drop
 - **Startup option:** optional per-user launch at sign-in using the `Glasspaper Native` Run entry
 - **Local and offline:** no account, no telemetry, and no network requests
 - **Version resources:** file description, version and icon are embedded in the executable
@@ -66,7 +71,7 @@ cargo build --release --locked
 
 - Normal launch opens the settings window.
 - `glasspaper-native.exe --autostart` starts quietly in the tray with the clock overlays only.
-- `cargo test --locked` runs the unit tests (settings, backups, fit modes, monitor signatures, image preparation, clock fades and backdrops).
+- `cargo test --locked` runs the unit tests (settings, backups, fit modes, monitor signatures, image preparation, clock fades, backdrops, keyboard focus order, Thai translations and MSAA helper rules).
 
 Build the portable ZIP, installer and checksums (needs [Inno Setup 6](https://jrsoftware.org/isinfo.php)):
 
@@ -83,6 +88,7 @@ The script writes `dist\glasspaper-native-v<version>-windows-x64.zip`, `dist\Gla
 - Original wallpapers remembered before the first change are stored per monitor in `settings.json`; **Restore original** never deletes your picture files.
 - General > **Export backup** writes one JSON file with wallpapers, clock settings and profiles. **Import backup** validates the file and applies it. Original wallpapers and the actual startup entry stay local to each PC.
 - On first run, the app may read an existing legacy `%APPDATA%\Glasspaper\settings.json` or an installed Wallpaper Engine layout read-only to seed defaults. It does not modify Wallpaper Engine or personal picture files.
+- `language` accepts `auto` (follow Windows UI language), `en` or `th`.
 - The optional startup switch writes `Glasspaper Native` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
 
 ## Performance
@@ -94,14 +100,14 @@ Measured on Windows 11 with a 3440 x 1440 and 2560 x 1440 display at 96 DPI, rel
 | Tray + clock, steady after 65 seconds including one minute fade | about 23-24 MB | about 13-14 MB | about 141 ms over 65 seconds (roughly 0.22% of one core) |
 | Settings window open | about 67 MB | about 39 MB | redraws on input and visible clock changes |
 
-Version 0.3.0 adds a relaxed 600 ms foreground check per visible clock for fullscreen auto-hide and on-demand image conversion. Memory and CPU have not been re-measured on the same hardware yet; numbers vary with Windows build, GPU driver, theme, and display setup.
+Version 0.3.0 added a relaxed 600 ms foreground check per visible clock for fullscreen auto-hide and on-demand image conversion. Version 0.4.0 adds an MSAA tree, keyboard focus and Thai text rendering on demand. Memory and CPU have not been re-measured on the same hardware yet; numbers vary with Windows build, GPU driver, theme, and display setup.
 
 ## Known limitations
 
 - The interface is hand-drawn with Direct2D, so it may differ slightly from a browser-rendered design in some hover or transition states.
-- Drag-and-drop uses Win32 `WM_DROPFILES`; there is no Explorer drag-over highlight before dropping a file.
-- The tray context menu is the standard native Windows menu and does not follow the app's dark theme.
-- Keyboard support covers typing in modal fields, Enter to confirm, and Esc to cancel; full Tab navigation, screen-reader accessibility and a Thai interface are not implemented yet.
+- Live drag-over feedback uses an OLE drop target; if OLE registration is unavailable the app falls back to `WM_DROPFILES` without the live highlight.
+- The tray menu uses the native Windows popup menu; on Windows 11 the app requests dark menu theming, while older Windows builds may draw the standard light menu.
+- Keyboard and MSAA support cover buttons, tabs, toggles, sliders and dialogs; list scrolling remains mouse/wheel driven, and a live Narrator/NVDA speech pass has not been manually verified yet.
 - Mixed-DPI monitor hot-plug is handled in code and covered by layout-signature tests, but has not been physically tested across two different-DPI screens.
 - AVIF images are not supported yet (WebP is).
 - Binaries are unsigned.

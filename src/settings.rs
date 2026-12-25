@@ -245,6 +245,8 @@ pub struct Settings {
     pub launch_at_startup: bool,
     /// Hide desktop clocks while a fullscreen app (game, video, presentation) covers that display.
     pub hide_clock_fullscreen: bool,
+    /// Interface language: "auto" follows Windows, or "en"/"th" force one.
+    pub language: String,
     /// Wallpaper Windows showed for each monitor before Glasspaper first changed it.
     /// Kept outside saved profiles so "Restore original" always means this PC's own wallpaper.
     pub original_wallpapers: BTreeMap<String, String>,
@@ -261,8 +263,17 @@ impl Default for Settings {
             layout: BTreeMap::new(),
             launch_at_startup: false,
             hide_clock_fullscreen: true,
+            language: "auto".to_string(),
             original_wallpapers: BTreeMap::new(),
         }
+    }
+}
+
+pub fn normalize_language_setting(value: &str) -> String {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "th" | "thai" => "th".to_string(),
+        "en" | "english" => "en".to_string(),
+        _ => "auto".to_string(),
     }
 }
 
@@ -284,6 +295,7 @@ fn normalize_display(display: &mut DisplaySettings) {
 /// Normalize a settings tree loaded from disk or imported from a backup file.
 pub fn normalize_settings(settings: &mut Settings) {
     settings.version = SETTINGS_VERSION;
+    settings.language = normalize_language_setting(&settings.language);
     settings.clock.normalize();
     for display in settings.displays.values_mut() {
         normalize_display(display);
@@ -527,6 +539,16 @@ mod tests {
     fn malformed_setup_import_is_rejected() {
         assert!(settings_from_json("{not json").is_err());
         assert!(settings_from_json("[]").is_err());
+    }
+
+    #[test]
+    fn interface_language_accepts_only_auto_en_or_th() {
+        assert_eq!(normalize_language_setting("TH"), "th");
+        assert_eq!(normalize_language_setting(" english "), "en");
+        assert_eq!(normalize_language_setting("fr"), "auto");
+        assert_eq!(normalize_language_setting(""), "auto");
+        let parsed = settings_from_json(r#"{"clock":{}}"#).unwrap();
+        assert_eq!(parsed.language, "auto");
     }
 
     #[test]
