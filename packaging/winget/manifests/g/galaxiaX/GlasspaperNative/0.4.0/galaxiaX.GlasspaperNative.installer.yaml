@@ -7,7 +7,7 @@ UpgradeBehavior: install
 Installers:
   - Architecture: x64
     InstallerUrl: https://github.com/galaxiaX/glasspaper-native/releases/download/v0.4.0/GlasspaperNative-Setup-0.4.0.exe
-    InstallerSha256: bd35ea39551fd1ff3737c647b4ae1dd88bd6be4f5f557fe45d64018d283c1d39
+    InstallerSha256: aab448617cb6b527aa7129fe89b5464559c432c1de2d6e737caecb4db5024c14
     ProductCode: "{8C5E4F2A-6B7D-4E1A-9C3D-2F5A7B9D1E40}_is1"
     InstallerSwitches:
       Custom: /CURRENTUSER
