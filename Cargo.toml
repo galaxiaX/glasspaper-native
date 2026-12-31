@@ -15,7 +15,7 @@ rfd = "0.15"
 winreg = "0.56"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "bmp", "gif", "tiff", "webp"] }
 windows-numerics = "0.2"
-windows-core = "0.61.2"
+windows-core = "0.62.2"
 
 [dependencies.windows]
 version = "0.61.3"
